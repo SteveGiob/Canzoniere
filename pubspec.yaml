@@ -12,6 +12,7 @@ dependencies:
   shared_preferences: ^2.3.0
   pdf: ^3.11.0
   printing: ^5.13.0
+  share_plus: ^11.0.0
 
 flutter:
   uses-material-design: true
