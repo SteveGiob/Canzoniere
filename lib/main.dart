@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'stampa.dart';
@@ -298,6 +299,33 @@ class Canzone {
     return out.toString();
   }
 
+  /// Formato CRD (ChordPro): accordi tra parentesi quadre dentro il testo.
+  String crd() {
+    final out = StringBuffer();
+    if (titolo.isNotEmpty) out.writeln('{title: $titolo}');
+    if (autore.isNotEmpty) out.writeln('{artist: $autore}');
+    out.writeln();
+    for (final riga in righe) {
+      out.writeln(riga.map((p) {
+        final accordi = p.accordo == null
+            ? ''
+            : convertiAccordo(p.accordo!,
+                    semitoni: semitoni, italiano: italiano)
+                .split(' ')
+                .map((a) => '[$a]')
+                .join();
+        return accordi + (p.testo == '·' ? '' : p.testo);
+      }).join(' '));
+    }
+    return out.toString();
+  }
+
+  /// Nome del file senza caratteri vietati.
+  String get nomeFile {
+    final nome = titolo.replaceAll(RegExp(r'[\\/:*?"<>|]'), '').trim();
+    return '${nome.isEmpty ? 'canzone' : nome}.crd';
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'titolo': titolo,
@@ -521,6 +549,27 @@ class _CanzonePaginaState extends State<CanzonePagina> {
         const SnackBar(content: Text('Canzone copiata negli appunti')));
   }
 
+  Future<void> _esporta() async {
+    FocusScope.of(context).unfocus();
+    _separa();
+    final c = widget.canzone;
+    final box = context.findRenderObject() as RenderBox?; // serve su iPad
+    try {
+      await SharePlus.instance.share(ShareParams(
+        files: [
+          XFile.fromData(utf8.encode(c.crd()), mimeType: 'text/plain')
+        ],
+        fileNameOverrides: [c.nomeFile],
+        sharePositionOrigin:
+            box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Esportazione non riuscita: $e')));
+    }
+  }
+
   Future<void> _stampa() async {
     FocusScope.of(context).unfocus();
     _separa();
@@ -543,6 +592,10 @@ class _CanzonePaginaState extends State<CanzonePagina> {
               tooltip: 'Stampa o salva in PDF',
               icon: const Icon(Icons.print),
               onPressed: _stampa),
+          IconButton(
+              tooltip: 'Esporta in formato CRD',
+              icon: const Icon(Icons.file_download),
+              onPressed: _esporta),
           IconButton(
               tooltip: 'Copia canzone',
               icon: const Icon(Icons.copy),
