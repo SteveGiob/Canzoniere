@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:file_selector/file_selector.dart' show openFile;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -349,6 +350,78 @@ class Canzone {
       );
 }
 
+// ---------------------------------------------------------------- Importazione
+
+/// Crea una canzone dal contenuto di un file CRD: ChordPro (accordi tra
+/// parentesi quadre) oppure testo con gli accordi sopra le parole.
+Canzone leggiCrd(String contenuto, {required String id, required String nome}) {
+  final canzone = Canzone(id: id);
+  final direttiva = RegExp(r'^\{\s*([A-Za-z_]+)\s*(?::\s*(.*?))?\s*\}$');
+  final linee = <String>[];
+  for (final linea
+      in contenuto.replaceAll('﻿', '').replaceAll('\r', '').split('\n')) {
+    final d = direttiva.firstMatch(linea.trim());
+    if (d == null) {
+      if (!linea.startsWith('# ')) linee.add(linea); // "# " = commento
+      continue;
+    }
+    final chiave = d.group(1)!.toLowerCase();
+    final valore = d.group(2) ?? '';
+    if (chiave == 'title' || chiave == 't') {
+      canzone.titolo = valore;
+    } else if (chiave == 'artist' || chiave == 'subtitle' || chiave == 'st') {
+      canzone.autore = valore;
+    } else if (chiave == 'comment' || chiave == 'c') {
+      linee.add(valore);
+    }
+  }
+  if (canzone.titolo.isEmpty) {
+    canzone.titolo = nome.replaceFirst(RegExp(r'\.[^.]*$'), '');
+  }
+  while (linee.isNotEmpty && linee.first.trim().isEmpty) {
+    linee.removeAt(0);
+  }
+  while (linee.isNotEmpty && linee.last.trim().isEmpty) {
+    linee.removeLast();
+  }
+
+  final tra = RegExp(r'\[([^\]]*)\]');
+  bool eAccordo(Match m) => _formaAccordo.hasMatch(m.group(1)!);
+  if (linee.any((l) => tra.allMatches(l).any(eAccordo))) {
+    canzone.righe = [
+      for (final linea in linee)
+        [
+          for (final pezzo in RegExp(r'\S+').allMatches(linea))
+            () {
+              final accordi = <String>[];
+              final parola = pezzo.group(0)!.replaceAllMapped(tra, (m) {
+                if (!eAccordo(m)) return m.group(0)!;
+                accordi.add(convertiAccordo(m.group(1)!));
+                return '';
+              });
+              return Parola(parola.isEmpty ? '·' : parola,
+                  accordi.isEmpty ? null : accordi.join(' '));
+            }(),
+        ],
+    ];
+  } else if (!canzone.separaAccordi(linee.join('\n'))) {
+    canzone.aggiornaTesto(linee.join('\n'));
+  }
+  // Mantiene la notazione usata nel file: guarda solo gli accordi.
+  final accordiNelFile = [
+    for (final l in linee) ...[
+      for (final m in tra.allMatches(l))
+        if (eAccordo(m)) m.group(1)!,
+      if (eRigaAccordi(l)) ...l.trim().split(RegExp(r'\s+')),
+    ]
+  ].where(_formaAccordo.hasMatch).toList();
+  if (accordiNelFile.isNotEmpty) {
+    final italiano = RegExp(r'^(Do|DO|Re|RE|Mi|MI|Fa(?!dd)|FA|Sol|SOL|La|LA|Si|SI)');
+    canzone.italiano = accordiNelFile.any(italiano.hasMatch);
+  }
+  return canzone;
+}
+
 // ---------------------------------------------------------------- App
 
 class CanzoniereApp extends StatelessWidget {
@@ -412,6 +485,34 @@ class _ElencoPaginaState extends State<ElencoPagina> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _importa() async {
+    try {
+      final file = await openFile();
+      if (file == null) return; // scelta annullata
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 500000 || bytes.contains(0)) {
+        throw const FormatException('non è un file di testo');
+      }
+      String contenuto;
+      try {
+        contenuto = utf8.decode(bytes);
+      } on FormatException {
+        contenuto = latin1.decode(bytes); // file creati con vecchi programmi
+      }
+      if (!mounted) return;
+      final c = leggiCrd(contenuto,
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          nome: file.name);
+      setState(() => canzoni.insert(0, c));
+      await _salva();
+      if (mounted) await _apri(c);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Importazione non riuscita: $e')));
+    }
+  }
+
   void _nuova() {
     final c = Canzone(id: DateTime.now().microsecondsSinceEpoch.toString());
     setState(() => canzoni.insert(0, c));
@@ -441,7 +542,15 @@ class _ElencoPaginaState extends State<ElencoPagina> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Le mie canzoni')),
+        appBar: AppBar(
+          title: const Text('Le mie canzoni'),
+          actions: [
+            TextButton.icon(
+                onPressed: caricato ? _importa : null,
+                icon: const Icon(Icons.file_upload),
+                label: const Text('Importa CRD')),
+          ],
+        ),
         floatingActionButton: caricato
             ? FloatingActionButton.extended(
                 onPressed: _nuova,
