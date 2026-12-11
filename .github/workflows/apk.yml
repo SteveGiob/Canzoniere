@@ -1,4 +1,3 @@
-yaml
 name: Crea APK
 on: [push, workflow_dispatch]
 jobs:
